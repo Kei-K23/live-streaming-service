@@ -1,0 +1,15 @@
+name: LiveKit Local Development
+
+services:
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: --config /livekit.yaml
+    ports:
+      - '7880:7880' # HTTP / WebSocket signaling
+      - '7881:7881' # WebRTC over TCP (fallback)
+      - '50100-50200:50100-50200/udp' # WebRTC UDP media
+    volumes:
+      - ./livekit-config/livekit.local.yaml:/livekit.yaml:ro
+    extra_hosts:
+      - 'host.docker.internal:host-gateway' # reach your Node.js on host

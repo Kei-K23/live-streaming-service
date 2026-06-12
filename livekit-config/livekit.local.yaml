@@ -1,0 +1,31 @@
+# Local dev — no TLS, no external IP needed
+port: 7880
+bind_addresses:
+  - 0.0.0.0
+
+rtc:
+  tcp_port: 7881
+  port_range_start: 50100
+  port_range_end: 50200
+  use_external_ip: false # LAN only, no public IP needed
+  interfaces:
+    includes:
+      - lo
+      - eth0
+      - en0 # macOS Wi-Fi
+      - wlan0 # Linux Wi-Fi
+
+redis:
+  address: host.docker.internal:6379
+
+keys:
+  devkey: devsecret123456
+
+logging:
+  level: debug # verbose for local dev
+  pion_level: debug
+
+webhook:
+  api_key: devkey
+  urls:
+    - http://host.docker.internal:8101/api/v1/streaming/webhooks/livekit
