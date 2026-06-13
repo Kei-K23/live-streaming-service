@@ -6,12 +6,14 @@ import {
 import { ConfigService } from '@nestjs/config';
 import {
   AccessToken,
+  DataPacket_Kind,
   RoomServiceClient,
   WebhookReceiver,
 } from 'livekit-server-sdk';
 import type { VideoGrant, WebhookEvent } from 'livekit-server-sdk';
 import { AuthenticatedUser } from 'src/modules/auth/api';
 import { User } from 'src/modules/user';
+import { RealtimeEnvelope } from '../events/realtime.events';
 
 // Join validity of a minted token. The media session persists beyond this once
 // connected; reconnect after a drop re-mints via POST /publish-token.
@@ -77,6 +79,25 @@ export class LiveKitService {
     authHeader?: string,
   ): Promise<WebhookEvent> {
     return this.getWebhookReceiver().receive(body, authHeader);
+  }
+
+  /**
+   * Fan an envelope out to everyone in a room over the data channel (RELIABLE).
+   * The room name is the Stream id. Delivery is best-effort: a failure here
+   * never fails the originating write (the row is already persisted), so
+   * callers log-and-swallow rather than propagate.
+   */
+  async publishToRoom(
+    streamId: string,
+    envelope: RealtimeEnvelope,
+  ): Promise<void> {
+    const data = new TextEncoder().encode(JSON.stringify(envelope));
+    await this.getRoomClient().sendData(
+      streamId,
+      data,
+      DataPacket_Kind.RELIABLE,
+      {},
+    );
   }
 
   // ─── internals ────────────────────────────────────────────────────────────

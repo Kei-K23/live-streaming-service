@@ -34,3 +34,21 @@ wrong and we resolve it.
 - **Go-live** — the Broadcaster's intent to start. It yields a publish token and
   prepares the room. A Stream only becomes `LIVE` once the media plane confirms
   the room has started.
+
+## Chat
+
+- **Chat message** — a text message a User contributes to a Stream's chat. Stored
+  individually in our system of record and attached to the Stream. The author's
+  role (Broadcaster vs Viewer) is *derived* from who they are, never stored on the
+  message.
+
+- **Reaction** — an ephemeral, lightweight signal (one of a fixed set: HEART,
+  LIKE, LAUGH, WOW, CLAP) a User sends to a Stream. Individual reactions are never
+  stored — only an **aggregate per-type count** per Stream is kept.
+
+- **Post** / **React** — a User *posts* a chat message and *reacts* to a Stream.
+  These are deliberately distinct from **publish**, which is reserved for pushing
+  *media* to the media plane. A Viewer posts and reacts, but still never publishes
+  media — the control plane is the authority for both (see ADR 0003): it persists
+  the message or count, then fans it out to the room over the media plane's data
+  channel.

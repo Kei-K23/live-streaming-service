@@ -5,4 +5,10 @@ export {
   StreamState,
   StreamVisibility,
 } from './entities/stream.entity';
+export { ChatMessage } from './entities/chat-message.entity';
+export {
+  StreamReactionCount,
+  ReactionType,
+} from './entities/stream-reaction-count.entity';
 export * from './events/stream.events';
+export * from './events/realtime.events';

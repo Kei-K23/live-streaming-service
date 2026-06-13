@@ -18,6 +18,7 @@ import { AuthenticatedUser, CurrentUser } from 'src/modules/auth/api';
 import {
   CreateStreamDto,
   FilterStreamDto,
+  ReactionService,
   RequireContentCreator,
   StreamAccessGuard,
   StreamService,
@@ -26,7 +27,10 @@ import {
 @Controller({ path: 'streaming', version: '1' })
 @UseGuards(StreamAccessGuard)
 export class StreamController {
-  constructor(private readonly streamService: StreamService) {}
+  constructor(
+    private readonly streamService: StreamService,
+    private readonly reactionService: ReactionService,
+  ) {}
 
   @Post('streams')
   @RequireContentCreator()
@@ -96,6 +100,10 @@ export class StreamController {
   @Get('streams/:id')
   @ResolvePresignedUrls('thumbnailKey')
   async findOne(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
-    return this.streamService.findOne(id);
+    const [stream, reactionCounts] = await Promise.all([
+      this.streamService.findOne(id),
+      this.reactionService.getCounts(id),
+    ]);
+    return { ...stream, reactionCounts };
   }
 }
