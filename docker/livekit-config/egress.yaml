@@ -1,0 +1,27 @@
+# LiveKit Egress worker — local dev config.
+#
+# Runs RoomComposite egress (headless Chrome renders the room, encodes one MP4,
+# uploads to S3). Paired with docker-compose.local.yml's `egress` service, which
+# uses host networking on Linux — so every address below is `localhost`, which
+# inside a host-networked container is the host where the SFU/Redis/rustfs ports
+# live. The SFU advertises 127.0.0.1 ICE candidates, which only resolve for the
+# egress worker under host networking; that is why media capture works on Linux
+# and not on macOS Docker Desktop (see docs/runbooks/livekit-egress.md).
+
+# Must match the app's .env and livekit.local.yaml keys.
+api_key: devkey
+api_secret: devkeysecretdevkeysecretdevkey32
+
+# The SFU's signaling URL (host-networked → localhost).
+ws_url: ws://localhost:7880
+
+# Same Redis the SFU registers against — this is how egress receives jobs.
+redis:
+  address: localhost:6379
+
+# No `s3:` block here on purpose: the control plane passes per-request S3 upload
+# credentials/endpoint in startRoomCompositeEgress (LiveKitService.s3Upload),
+# so the destination is decided by the app, not baked into the worker.
+
+logging:
+  level: info

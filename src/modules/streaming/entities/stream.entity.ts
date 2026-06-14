@@ -25,6 +25,35 @@ export const StreamVisibility = {
 export type StreamVisibility =
   (typeof StreamVisibility)[keyof typeof StreamVisibility];
 
+// The broadcaster's one-time-vs-rewatchable choice, fixed at creation and
+// immutable once LIVE. EPHEMERAL streams are never recorded; RECORDED streams
+// are captured by egress and become replayable.
+export const Recordable = {
+  EPHEMERAL: 'EPHEMERAL',
+  RECORDED: 'RECORDED',
+} as const;
+
+export type Recordable = (typeof Recordable)[keyof typeof Recordable];
+
+// Lifecycle of the stored recording, independent of the live `state`.
+//   NONE        — ephemeral, or recorded but not yet ended (no artifact yet)
+//   PROCESSING  — stream ENDED, egress finalizing (recordingKey not set yet)
+//   PUBLISHED   — egress complete; watchable
+//   UNPUBLISHED — broadcaster hid it (reversible)
+//   FAILED      — egress failed/aborted; no replay
+//   DELETED     — media removed (terminal); the Stream row survives
+export const RecordingState = {
+  NONE: 'NONE',
+  PROCESSING: 'PROCESSING',
+  PUBLISHED: 'PUBLISHED',
+  UNPUBLISHED: 'UNPUBLISHED',
+  FAILED: 'FAILED',
+  DELETED: 'DELETED',
+} as const;
+
+export type RecordingState =
+  (typeof RecordingState)[keyof typeof RecordingState];
+
 @Entity('streams')
 export class Stream extends BaseEntity {
   @Column()
@@ -61,7 +90,20 @@ export class Stream extends BaseEntity {
   @Column({ type: 'int', default: 0 })
   peakViewers!: number;
 
-  // VOD placeholder — populated later by the egress_ended webhook (stub in v1).
+  // The broadcaster's one-time-vs-rewatchable choice (set at creation).
+  @Column({ type: 'enum', enum: Recordable, default: Recordable.EPHEMERAL })
+  recordable!: Recordable;
+
+  // Lifecycle of the stored recording; indexed for the replays feed.
+  @Index()
+  @Column({
+    type: 'enum',
+    enum: RecordingState,
+    default: RecordingState.NONE,
+  })
+  recordingState!: RecordingState;
+
+  // S3 key of the recorded MP4 — set by the egress_ended webhook on completion.
   @Column({ type: 'varchar', nullable: true })
   recordingKey?: string | null;
 

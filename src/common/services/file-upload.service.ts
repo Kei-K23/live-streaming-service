@@ -60,4 +60,9 @@ export class FileUploadService {
       await this.s3ClientUtils.deleteObject(url);
     }
   }
+
+  /** A presigned download URL for a stored key (null if the key is empty). */
+  async presign(key: string): Promise<string | null> {
+    return this.s3ClientUtils.generatePresignedUrl(key);
+  }
 }

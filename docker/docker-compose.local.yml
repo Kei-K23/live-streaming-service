@@ -13,3 +13,27 @@ services:
       - ./livekit-config/livekit.local.yaml:/livekit.yaml:ro
     extra_hosts:
       - 'host.docker.internal:host-gateway' # reach your Node.js on host
+
+  # Egress worker — records rooms to MP4 and uploads to S3.
+  # NOTE: uses host networking so the SFU's 127.0.0.1 ICE candidates resolve to
+  # the host (where the media ports are mapped). This works on Linux; on macOS
+  # Docker Desktop host networking can't carry the UDP media, so capture fails
+  # there (control-plane wiring still exercises the FAILED path). See
+  # docs/runbooks/livekit-egress.md.
+  egress:
+    image: livekit/egress:latest
+    restart: unless-stopped
+    network_mode: host # Linux: shares the host net (localhost == host)
+    environment:
+      - EGRESS_CONFIG_FILE=/out/egress.yaml
+    volumes:
+      - ./livekit-config/egress.yaml:/out/egress.yaml:ro
+    # Headless Chrome for RoomComposite. SYS_ADMIN is required (Chrome sandbox,
+    # LiveKit egress >= v1.7.6); seccomp is relaxed for local dev simplicity.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp:unconfined
+    shm_size: '1gb' # Chrome shared memory; avoids renderer crashes
+    depends_on:
+      - livekit

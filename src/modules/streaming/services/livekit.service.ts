@@ -7,7 +7,11 @@ import { ConfigService } from '@nestjs/config';
 import {
   AccessToken,
   DataPacket_Kind,
+  EgressClient,
+  EncodedFileOutput,
+  EncodedFileType,
   RoomServiceClient,
+  S3Upload,
   WebhookReceiver,
 } from 'livekit-server-sdk';
 import type { VideoGrant, WebhookEvent } from 'livekit-server-sdk';
@@ -23,6 +27,15 @@ const TOKEN_TTL = '10m';
 // many seconds. The primary end trigger is the broadcaster-left handler.
 const DEFAULT_EMPTY_TIMEOUT_SECONDS = 300;
 
+// S3 prefix for recorded MP4s. The key is deterministic from the Stream id, so
+// the control plane knows it up front; the egress_ended webhook confirms it.
+const RECORDING_PATH = 'streams/recordings';
+
+/** The deterministic S3 key for a Stream's recording. */
+export function recordingKeyFor(streamId: string): string {
+  return `${RECORDING_PATH}/${streamId}.mp4`;
+}
+
 @Injectable()
 export class LiveKitService {
   private readonly logger = new Logger(LiveKitService.name);
@@ -33,6 +46,7 @@ export class LiveKitService {
 
   private roomClient?: RoomServiceClient;
   private webhookReceiver?: WebhookReceiver;
+  private egressClient?: EgressClient;
 
   constructor(private readonly configService: ConfigService) {
     this.url = this.configService.get<string>('LIVEKIT_URL');
@@ -71,6 +85,24 @@ export class LiveKitService {
 
   async deleteRoom(streamId: string): Promise<void> {
     await this.getRoomClient().deleteRoom(streamId);
+  }
+
+  /**
+   * Start a RoomComposite egress that records the whole room to a single MP4 in
+   * S3. The filepath is the deterministic recording key; the egress_ended
+   * webhook confirms completion (or failure). The egress workers themselves are
+   * devops-provisioned (ADR 0001).
+   */
+  async startRecordingEgress(streamId: string): Promise<void> {
+    const fileOutput = new EncodedFileOutput({
+      fileType: EncodedFileType.MP4,
+      filepath: recordingKeyFor(streamId),
+      output: { case: 's3', value: this.s3Upload() },
+    });
+
+    await this.getEgressClient().startRoomCompositeEgress(streamId, {
+      file: fileOutput,
+    });
   }
 
   /** Verifies the LiveKit signature (JWT in the Authorization header). */
@@ -150,6 +182,38 @@ export class LiveKitService {
       );
     }
     return this.roomClient;
+  }
+
+  private getEgressClient(): EgressClient {
+    if (!this.egressClient) {
+      const { url, apiKey, apiSecret } = this.credentials();
+      this.egressClient = new EgressClient(
+        this.toHttpUrl(url),
+        apiKey,
+        apiSecret,
+      );
+    }
+    return this.egressClient;
+  }
+
+  // Egress uploads directly to the same S3 bucket the app uses for other media.
+  // The endpoint, however, must be reachable from the *egress* process, not the
+  // app: in local dev the app reaches rustfs at localhost:9000 while a bridged
+  // egress container needs host.docker.internal:9000. LIVEKIT_EGRESS_S3_ENDPOINT
+  // overrides the app's AWS_ENDPOINT for that reason; leave it unset when egress
+  // shares the app's network (host networking, or real S3).
+  private s3Upload(): S3Upload {
+    const cfg = this.configService;
+    return new S3Upload({
+      accessKey: cfg.get<string>('AWS_ACCESS_KEY_ID'),
+      secret: cfg.get<string>('AWS_SECRET_ACCESS_KEY'),
+      region: cfg.get<string>('AWS_REGION'),
+      endpoint:
+        cfg.get<string>('LIVEKIT_EGRESS_S3_ENDPOINT') ??
+        cfg.get<string>('AWS_ENDPOINT'),
+      bucket: cfg.get<string>('AWS_BUCKET_NAME'),
+      forcePathStyle: true,
+    });
   }
 
   private getWebhookReceiver(): WebhookReceiver {

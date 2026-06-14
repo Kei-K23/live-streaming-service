@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EgressStatus } from 'livekit-server-sdk';
 import type { WebhookEvent } from 'livekit-server-sdk';
 import {
   STREAM_EGRESS_ENDED,
@@ -81,11 +82,19 @@ export class StreamWebhookService {
 
       case 'egress_ended': {
         const egressRoom = event.egressInfo?.roomName;
-        const recordingKey = this.extractRecordingKey(event);
-        if (egressRoom && recordingKey) {
+        if (egressRoom) {
+          const succeeded =
+            event.egressInfo?.status === EgressStatus.EGRESS_COMPLETE;
+          const recordingKey = succeeded
+            ? this.extractRecordingKey(event)
+            : undefined;
           this.eventEmitter.emit(
             STREAM_EGRESS_ENDED,
-            new StreamEgressEndedEvent({ streamId: egressRoom, recordingKey }),
+            new StreamEgressEndedEvent({
+              streamId: egressRoom,
+              succeeded: succeeded && !!recordingKey,
+              recordingKey,
+            }),
           );
         }
         break;

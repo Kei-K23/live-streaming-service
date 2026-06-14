@@ -48,7 +48,10 @@ export class StreamParticipantLeftEvent {
 
 export class StreamEgressEndedEvent {
   streamId!: string;
-  recordingKey!: string;
+  // True only when egress completed successfully; false for failed/aborted.
+  succeeded!: boolean;
+  // The S3 key of the recorded file — present only when succeeded.
+  recordingKey?: string;
 
   constructor(data: StreamEgressEndedEvent) {
     Object.assign(this, data);

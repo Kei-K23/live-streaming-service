@@ -2,7 +2,12 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { FileUploadService } from 'src/common/services/file-upload.service';
 import { AuthenticatedUser } from 'src/modules/auth/api';
-import { Stream, StreamState } from '../entities/stream.entity';
+import {
+  Recordable,
+  RecordingState,
+  Stream,
+  StreamState,
+} from '../entities/stream.entity';
 import { LiveKitService } from './livekit.service';
 import { StreamService } from './stream.service';
 
@@ -32,17 +37,22 @@ function buildHarness() {
   const liveKit = {
     createRoom: jest.fn().mockResolvedValue(undefined),
     deleteRoom: jest.fn().mockResolvedValue(undefined),
+    startRecordingEgress: jest.fn().mockResolvedValue(undefined),
     mintPublishToken: jest.fn().mockResolvedValue('pub-token'),
     mintViewerToken: jest.fn().mockResolvedValue('view-token'),
     getClientUrl: jest.fn().mockReturnValue('ws://localhost:7880'),
   };
-  const fileUpload = { upload: jest.fn() };
+  const fileUpload = {
+    upload: jest.fn(),
+    remove: jest.fn().mockResolvedValue(undefined),
+    presign: jest.fn().mockResolvedValue('https://signed.example/clip.mp4'),
+  };
   const service = new StreamService(
     repo as unknown as Repository<Stream>,
     liveKit as unknown as LiveKitService,
     fileUpload as unknown as FileUploadService,
   );
-  return { service, repo, liveKit, qb };
+  return { service, repo, liveKit, fileUpload, qb };
 }
 
 describe('StreamService', () => {
@@ -163,6 +173,194 @@ describe('StreamService', () => {
 
       await service.handleParticipantLeft('s1', 'u1', 0);
       expect(liveKit.deleteRoom).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recording: egress on go-live', () => {
+    it('starts egress and marks PROCESSING for a RECORDED stream', async () => {
+      const { service, repo, liveKit } = buildHarness();
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'u1',
+        state: StreamState.CREATED,
+        recordable: Recordable.RECORDED,
+      });
+
+      await service.goLive('s1', owner);
+
+      expect(liveKit.startRecordingEgress).toHaveBeenCalledWith('s1');
+      expect(repo.update).toHaveBeenCalledWith(
+        { id: 's1', recordingState: RecordingState.NONE },
+        { recordingState: RecordingState.PROCESSING },
+      );
+    });
+
+    it('does not start egress for an EPHEMERAL stream', async () => {
+      const { service, repo, liveKit } = buildHarness();
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'u1',
+        state: StreamState.CREATED,
+        recordable: Recordable.EPHEMERAL,
+      });
+
+      await service.goLive('s1', owner);
+
+      expect(liveKit.startRecordingEgress).not.toHaveBeenCalled();
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('still returns a publish token if egress fails to start', async () => {
+      const { service, repo, liveKit } = buildHarness();
+      liveKit.startRecordingEgress.mockRejectedValue(new Error('egress down'));
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'u1',
+        state: StreamState.CREATED,
+        recordable: Recordable.RECORDED,
+      });
+
+      const result = await service.goLive('s1', owner);
+      expect(result.token).toBe('pub-token');
+    });
+  });
+
+  describe('recording: egress completion (webhook-driven)', () => {
+    it('completeRecording publishes, guarded to PROCESSING rows', async () => {
+      const { service, repo } = buildHarness();
+
+      await service.completeRecording('s1', 'streams/recordings/s1.mp4');
+
+      expect(repo.update).toHaveBeenCalledWith(
+        { id: 's1', recordingState: RecordingState.PROCESSING },
+        {
+          recordingKey: 'streams/recordings/s1.mp4',
+          recordingState: RecordingState.PUBLISHED,
+        },
+      );
+    });
+
+    it('failRecording marks FAILED, guarded to PROCESSING rows', async () => {
+      const { service, repo } = buildHarness();
+
+      await service.failRecording('s1');
+
+      expect(repo.update).toHaveBeenCalledWith(
+        { id: 's1', recordingState: RecordingState.PROCESSING },
+        { recordingState: RecordingState.FAILED },
+      );
+    });
+  });
+
+  describe('recording: broadcaster lifecycle ops', () => {
+    it('unpublish flips PUBLISHED -> UNPUBLISHED', async () => {
+      const { service, repo } = buildHarness();
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'u1',
+        recordingState: RecordingState.PUBLISHED,
+      });
+
+      const result = await service.unpublishRecording('s1', owner);
+      expect(result.recordingState).toBe(RecordingState.UNPUBLISHED);
+    });
+
+    it('unpublish rejects when not PUBLISHED', async () => {
+      const { service, repo } = buildHarness();
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'u1',
+        recordingState: RecordingState.NONE,
+      });
+
+      await expect(service.unpublishRecording('s1', owner)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('delete removes the S3 object, nulls the key, marks DELETED', async () => {
+      const { service, repo, fileUpload } = buildHarness();
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'u1',
+        recordingState: RecordingState.PUBLISHED,
+        recordingKey: 'streams/recordings/s1.mp4',
+      });
+
+      const result = await service.deleteRecording('s1', owner);
+
+      expect(fileUpload.remove).toHaveBeenCalledWith(
+        'streams/recordings/s1.mp4',
+      );
+      expect(result.recordingKey).toBeNull();
+      expect(result.recordingState).toBe(RecordingState.DELETED);
+    });
+
+    it('delete rejects a non-owner', async () => {
+      const { service, repo } = buildHarness();
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'someone-else',
+        recordingState: RecordingState.PUBLISHED,
+        recordingKey: 'k',
+      });
+
+      await expect(service.deleteRecording('s1', owner)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('delete rejects when there is no recording', async () => {
+      const { service, repo } = buildHarness();
+      repo.findOne.mockResolvedValue({
+        id: 's1',
+        broadcasterId: 'u1',
+        recordingState: RecordingState.NONE,
+        recordingKey: null,
+      });
+
+      await expect(service.deleteRecording('s1', owner)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+  });
+
+  describe('recording: playback URL access control', () => {
+    const base = {
+      id: 's1',
+      broadcasterId: 'u1',
+      recordingKey: 'streams/recordings/s1.mp4',
+    } as Stream;
+
+    it('returns a presigned URL for a PUBLISHED recording to anyone', async () => {
+      const { service } = buildHarness();
+      const viewer = { id: 'someone' } as AuthenticatedUser;
+
+      const url = await service.resolveRecordingUrl(
+        { ...base, recordingState: RecordingState.PUBLISHED },
+        viewer,
+      );
+      expect(url).toBe('https://signed.example/clip.mp4');
+    });
+
+    it('hides an UNPUBLISHED recording from a viewer but not the owner', async () => {
+      const { service } = buildHarness();
+      const stream = { ...base, recordingState: RecordingState.UNPUBLISHED };
+
+      const viewer = { id: 'someone' } as AuthenticatedUser;
+      expect(await service.resolveRecordingUrl(stream, viewer)).toBeNull();
+      expect(await service.resolveRecordingUrl(stream, owner)).toBe(
+        'https://signed.example/clip.mp4',
+      );
+    });
+
+    it('returns null when there is no recording key', async () => {
+      const { service } = buildHarness();
+      const url = await service.resolveRecordingUrl(
+        { ...base, recordingKey: null, recordingState: RecordingState.NONE },
+        owner,
+      );
+      expect(url).toBeNull();
     });
   });
 

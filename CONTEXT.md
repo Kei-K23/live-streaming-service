@@ -6,10 +6,31 @@ wrong and we resolve it.
 
 ## Streaming
 
-- **Stream** — a single broadcast in our system of record. It has a single-use
-  lifecycle (`CREATED → LIVE → ENDED`, where `ENDED` is terminal) and corresponds
-  one-to-one to a LiveKit room. The unit of discovery, authorization, and (future)
-  replay. A new broadcast is a new Stream.
+- **Stream** — a single broadcast in our system of record. Its live lifecycle
+  (`state`: `CREATED → LIVE → ENDED`, where `ENDED` is terminal) corresponds
+  one-to-one to a LiveKit room. The unit of discovery, authorization, and replay.
+  A new broadcast is a new Stream. A Recorded Stream additionally carries an
+  independent recording lifecycle (`recordingState`) that outlives `ENDED`.
+
+- **Ephemeral / Recorded Stream** — `recordable`, the Broadcaster's one-time-vs-
+  rewatchable choice, fixed at creation and immutable once LIVE. An *Ephemeral*
+  Stream is never recorded (no replay once it ends); a *Recorded* Stream is
+  captured by the media plane and becomes replayable.
+
+- **Recording** — the stored media artifact (an MP4 in S3) produced from a
+  Recorded Stream by the media plane's egress. Referenced by `recordingKey`. Its
+  state (`recordingState`: `NONE → PROCESSING → PUBLISHED ⇄ UNPUBLISHED`, plus
+  `FAILED` and `DELETED`) is owned by the control plane.
+
+- **Replay** — watching a Recording after the Stream has `ENDED`. Unlike live
+  viewing it needs no access token: the control plane serves a short-lived
+  presigned URL, not a LiveKit grant.
+
+- **Publish / Unpublish (a Recording)** — the Broadcaster makes a Recording
+  watchable or hides it (reversible). **Permanently delete** removes the media
+  for good; the Stream row (metadata, chat, reaction counts) survives. These are
+  distinct from **publish (media)**, which is pushing audio/video to the media
+  plane.
 
 - **Broadcaster** — the one User who publishes media to a Stream. The Stream's
   creator and a Content Creator. Exactly one per Stream (this is a pure
@@ -26,6 +47,11 @@ wrong and we resolve it.
 
 - **Media plane** — LiveKit: WebRTC ingest, SFU fan-out, and the actual
   audio/video bytes. It owns no product state.
+
+- **Egress worker** — the media-plane process that produces a Recording: it joins
+  a room, composites it, encodes one file, and uploads it to S3. The control
+  plane starts it and learns the outcome from the `egress_ended` webhook; it owns
+  no product state. Provisioned with the rest of the LiveKit cluster (ADR 0001).
 
 - **Access token** — a short-lived LiveKit credential we mint, distinct from the
   app's auth token. It tells the media plane what one participant may do in one

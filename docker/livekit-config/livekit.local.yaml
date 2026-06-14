@@ -12,7 +12,15 @@ rtc:
   # advertise 127.0.0.1 as the ICE candidate for single-machine local dev.
   node_ip: 127.0.0.1
 
-# apikey: secret  — devkey/secret matches the seeded .env values.
+# Shared Redis is REQUIRED once egress is in play: the SFU and the egress worker
+# coordinate (worker registration, job dispatch) through it. Without this block
+# the SFU runs single-node/in-memory and egress can never pick up a job. This is
+# the host's Redis (the same one the app uses for BullMQ); LiveKit namespaces its
+# own keys. The SFU is bridge-networked, so it reaches the host via host-gateway.
+redis:
+  address: host.docker.internal:6379
+
+# apikey — must match the app's .env (LIVEKIT_API_KEY / LIVEKIT_API_SECRET).
 keys:
   devkey: devkeysecretdevkeysecretdevkey32
 

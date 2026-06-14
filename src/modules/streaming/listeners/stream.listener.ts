@@ -75,10 +75,19 @@ export class StreamListener {
 
   @OnEvent(STREAM_EGRESS_ENDED)
   async onEgressEnded(event: StreamEgressEndedEvent): Promise<void> {
-    await this.streamService
-      .setRecordingKey(event.streamId, event.recordingKey)
-      .catch((err: unknown) =>
-        this.logger.error(`setRecordingKey failed for ${event.streamId}:`, err),
-      );
+    const apply =
+      event.succeeded && event.recordingKey
+        ? this.streamService.completeRecording(
+            event.streamId,
+            event.recordingKey,
+          )
+        : this.streamService.failRecording(event.streamId);
+
+    await apply.catch((err: unknown) =>
+      this.logger.error(
+        `egress_ended apply failed for ${event.streamId}:`,
+        err,
+      ),
+    );
   }
 }
